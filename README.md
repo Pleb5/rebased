@@ -31,7 +31,7 @@ Unify your workflow — all driven by your Nostr identity(ies).
 
 **Source**: https://codeberg.org/zsub/rebased
 
-**Downloads**: https://zsubmesh.net/rebased/downloads
+**Downloads**: https://zsubmesh.net/downloads
 
 Get the minisign.pub and the wheel for your platform. Use minisign to verify.
 
