@@ -1,6 +1,6 @@
 {
   "name": "Rebased",
-  "description": "Git that speaks Nostr with reasonable key security",
+  "description": "unify dev cryptography with your npub",
   "clone": ["git@codeberg.org:zsub/rebased.git"],
   "web": ["https://codeberg/zsub/rebased"],
   "relays": [
