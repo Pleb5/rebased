@@ -1,0 +1,43 @@
+{
+  "name": "Rebased",
+  "description": "Git that speaks Nostr with reasonable key security",
+  "clone": ["git@codeberg.org:zsub/rebased.git"],
+  "web": ["https://codeberg/zsub/rebased"],
+  "relays": [
+    "wss://relay.damus.io",
+    "wss://nos.lol",
+    "wss://relay.nostr.bg",
+    "wss://nostr.mom",
+    "wss://relay.snort.social",
+    "wss://nostr.oxtr.dev"
+  ],
+  "maintainers": [
+    "npub1dvepsu7skk9tu84lkk0clw0p4m22tknge7mgfe52d464yk9g4p3qle9wdv",
+  ],
+  "hashtags": [
+    "nostr",
+    "nostrdev",
+    "grownostr",
+    "git",
+    "nostrgit",
+    "gnostr",
+    "gittr",
+    "decentralized",
+    "opensource",
+    "bitcoin",
+    "bitdevs",
+    "cli",
+    "zig",
+    "python",
+    "dev",
+    "programming",
+    "cypherpunk",
+    "privacy",
+    "opsec",
+    "encryption",
+    "cryptography",
+    "infosec",
+    "security",
+    "cybersecurity"
+  ]
+}

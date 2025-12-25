@@ -1,0 +1,11 @@
+*~
+*/*~
+*/*/*~
+.venv
+.v
+.virt
+__pycache__
+*egg-info
+*.so
+*.o
+dist
