@@ -520,6 +520,8 @@ def nip05(domain: str, username: str, output: Optional[str], relays: tuple[str, 
         click.echo("This is usually due to an incorrect PIN.", err=True)
         raise click.Abort()
 
+    npub = nostr.npub_to_hex(npub)
+
     # Build the identifier
     if username:
         identifier = f"{username}@{domain}"
