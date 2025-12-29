@@ -38,7 +38,7 @@ Get the minisign.pub and the wheel for your platform. Use minisign to verify.
 ``` bash
 # Installation, Setup, Env Toggle
 minisign -V -p minisign.pub -m rebased-*.whl
-pipx install <verified-wheel>
+pipx install ./<verified-wheel>
 eval "$(git based config-shell)" # Set up shell env
 git based config-shell >> ~/.bashrc
 bebased                          # Start agent and wrap commands

@@ -4,7 +4,7 @@ import os
 import tomllib
 import tomli_w
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 BASED_DIR = Path.home() / ".based"
 CONFIG_PATH = BASED_DIR / "config.toml"
 ALLOWED_FILE = Path.home() / ".based" / "allowed"
