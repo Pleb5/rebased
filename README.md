@@ -47,8 +47,8 @@ gowoke                           # Have your normie env back
 # Key management
 git based gen <name> <email>     # Generate new keypair
 git based add <name> <email>     # Securely import existing nsec
+git based switch                 # List keys
 git based switch <name>          # Switch to an existing key
-git based switch                 # Interactive key picker
 git based whoami                 # Active npub w/ SSH key details
 git based npub                   # Print active npub
 git based nsec                   # Print active nsec (not processed by Python)

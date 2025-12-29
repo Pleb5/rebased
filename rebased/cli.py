@@ -123,8 +123,10 @@ bebased() {
             if [[ $status -eq 0 && ( "${2:-}" == "gen" \
                      || "${2:-}" == "add" \
                      || "${2:-}" == "switch" ) ]]; then
-                export BASED_ACTIVE="$3"
-                echo "Active key set to: $BASED_ACTIVE"
+                if [[ -n $3 ]]; then
+                  export BASED_ACTIVE="$3"
+                  echo "Active key set to: $BASED_ACTIVE"
+                fi
             fi
             update_based_agent
             return $status
@@ -352,7 +354,7 @@ def add(name: str, email: str):
 @main.command()
 @click.argument("name", required=False)
 def switch(name: Optional[str] = None):
-    """Switch to a different key, or pick one interactively."""
+    """Switch to a different key, or list keys."""
     keys = [p.stem for p in BASED_DIR.glob("*.dat")]
     if not keys:
         click.echo("No keys found")
@@ -365,24 +367,9 @@ def switch(name: Optional[str] = None):
             raise click.Abort()
         chosen = name
     else:
-        # Interactive picker
-        click.echo("Available keys:")
-        for i, k in enumerate(keys, 1):
-            click.echo(f"  {i}) {k}")
-        choice = click.prompt("Select key (number or name)", type=str)
-        try:
-            idx = int(choice) - 1
-            if 0 <= idx < len(keys):
-                chosen = keys[idx]
-            else:
-                raise ValueError
-        except ValueError:
-            if choice in keys:
-                chosen = choice
-            else:
-                click.echo("Invalid selection.")
-                raise click.Abort()
-
+        for k in keys:
+            click.echo(k)
+        sys.exit(0)
     try:
         _activate_key(chosen)
     except BasedError as e:
