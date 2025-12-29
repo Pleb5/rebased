@@ -46,10 +46,10 @@ def get_active(soft=False) -> Optional[str]:
         return active
     elif soft:
         return None
-    click.echo("No active key found.")
+    click.echo("No active key found. NOT BASED!")
     click.echo("\nGet started:")
     click.echo("  git based gen default    # generate a new keypair")
-    raise click.Abort()
+    sys.exit(1)
 
 
 def signer():
@@ -173,6 +173,7 @@ def ensure_allowed_file(name, ssh_pubkey):
     if desired_line not in existing_lines:
         with ALLOWED_FILE.open("a") as f:
             f.write(desired_line + "\n")
+            ALLOWED_FILE.chmod(0o600)
         click.echo(f"Added key to allowed signers: {ALLOWED_FILE}")
 
 

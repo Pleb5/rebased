@@ -30,23 +30,28 @@ DEFAULT_BLOSSOM_ENDPOINTS = [
     "https://blossom.nostr.build/upload",  # May be restricted
 ]
 
-
-# Ensure ~/.based exists with strict permissions (700)
 try:
-    BASED_DIR.mkdir(mode=0o700, exist_ok=True)
-except Exception as e:
-    print(f"rebased: Failed to create {BASED_DIR}: {e}", file=sys.stderr)
-    sys.exit(1)
+    old_umask = os.umask(0)
+    try:
+        BASED_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    finally:
+        os.umask(old_umask)
 
-# Check permissions — if too permissive, warn and exit
-stat = BASED_DIR.stat()
-if stat.st_mode & 0o077:  # any world or group permissions
-    print(
-        f"rebased: ERROR — permissions of {BASED_DIR} are too open.\n"
-        "For security, it should be accessible only by you (mode 700).\n"
-        "Fix with: chmod 700 ~/.based",
-        file=sys.stderr,
-    )
+    BASED_DIR.chmod(0o700)
+
+    actual_mode = BASED_DIR.stat().st_mode & 0o777
+    if actual_mode != 0o700:
+        print(
+            f"rebased: CRITICAL — permissions of {BASED_DIR} are {oct(actual_mode)}\n"
+            "Expected: 0o700 (drwx------)\n"
+            "This is a security risk — refusing to continue.\n"
+            "Fix manually:   chmod 700 ~/.based",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+except Exception as e:
+    print(f"rebased: Failed to prepare {BASED_DIR}: {e}", file=sys.stderr)
     sys.exit(1)
 
 # Create default config.toml if missing
@@ -56,11 +61,12 @@ if not CONFIG_PATH.exists():
             "write": DEFAULT_WRITE_RELAYS.copy(),
         },
         "blossom": {
-            "endpoints": DEFALUT_BLOSSOM_SERVERS.copy(),
+            "endpoints": DEFAULT_BLOSSOM_ENDPOINTS.copy(),
         },
     }
     try:
         CONFIG_PATH.write_text(tomli_w.dumps(default_config))
+        CONFIG_PATH.chmod(0o600)
     except Exception as e:
         print(
             f"rebased: Failed to write default config to {CONFIG_PATH}: {e}",
