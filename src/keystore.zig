@@ -700,74 +700,46 @@ pub const KeyStore = struct {
         @memset(self.pin_input, 0);
 
         if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
-            const ECHO = 0o000010;
-
             const tty = try fs.openFileAbsolute("/dev/tty", .{ .mode = .read_write });
             defer tty.close();
-
             const stderr = std.io.getStdErr().writer();
-
-            var termios: std.os.linux.termios = undefined;
             const fd = tty.handle;
+            var termios = try std.posix.tcgetattr(fd);
+            const orig_lflag = termios.lflag;
 
-            const TCGETS: u32 = if (builtin.os.tag == .linux)
-                0x5401
-            else
-                0x40000000 | ((8 & 0x1fff) << 16) | ('t' << 8) | 19;
-            if (std.os.linux.syscall3(
-                .ioctl,
-                @intCast(fd),
-                TCGETS,
-                @intFromPtr(&termios),
-            ) != 0) {
-                error_handling.setError("Failed to get terminal attributes", .{});
-                return error.TermiosFailed;
+            if (builtin.os.tag == .linux) {
+                const ECHO = 0o000010;
+                var lflag_int = @as(u32, @bitCast(termios.lflag));
+                lflag_int &= ~@as(u32, ECHO);
+                termios.lflag = @bitCast(lflag_int);
+                try std.posix.tcsetattr(fd, .NOW, termios);
+            } else if (builtin.os.tag == .macos) {
+                const ECHO = 0x00000008;
+                var lflag_int = @as(u64, @bitCast(termios.lflag));
+                lflag_int &= ~@as(u64, ECHO);
+                termios.lflag = @bitCast(lflag_int);
+                try std.posix.tcsetattr(fd, .NOW, termios);
+            }
+            defer {
+                termios.lflag = orig_lflag;
+                std.posix.tcsetattr(fd, .NOW, termios) catch {};
             }
 
-            const orig_lflag = termios.lflag;
-            const lflag_int = @as(u32, @bitCast(termios.lflag));
-            const new_lflag_int = lflag_int & ~@as(u32, ECHO);
-            termios.lflag = @bitCast(new_lflag_int);
-
-            const TCSETS: u32 = if (builtin.os.tag == .linux)
-                0x5402
-            else
-                0x80000000 | ((8 & 0x1fff) << 16) | ('t' << 8) | 20;
-            _ = std.os.linux.syscall3(
-                .ioctl,
-                @intCast(fd),
-                TCSETS,
-                @intFromPtr(&termios),
-            );
-
             try stderr.writeAll(prompt);
-
             const bytes_read = try tty.read(self.pin_input);
             if (bytes_read >= self.pin_input.len) {
-                error_handling.setError("PIN input too long", .{});
                 return error.PinTooLong;
             }
             try stderr.writeAll("\n");
 
-            termios.lflag = orig_lflag;
-            _ = std.os.linux.syscall3(
-                .ioctl,
-                @intCast(fd),
-                TCSETS,
-                @intFromPtr(&termios),
-            );
-
             return self.pin_input[0..bytes_read];
         }
 
+        // Windows/other fallback
         const stderr = std.io.getStdErr().writer();
         const stdin = std.io.getStdIn();
-
-        try stderr.writeAll(
-            "WARNING: Cannot disable echo - PIN will be visible!\n",
-        );
+        try stderr.writeAll("WARNING: Cannot disable echo - PIN will be visible!\n");
         try stderr.writeAll(prompt);
-
         const bytes_read = try stdin.read(self.pin_input);
         return self.pin_input[0..bytes_read];
     }

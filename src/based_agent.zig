@@ -14,6 +14,17 @@ const KeyStore = @import("keystore.zig").KeyStore;
 const ssh = @import("ssh.zig");
 const protocol = @import("based_agent_protocol.zig");
 
+extern "c" fn setsid() std.c.pid_t;
+
+pub fn setSid() !std.posix.pid_t {
+    const rc = setsid();
+    switch (std.posix.errno(rc)) {
+        .SUCCESS => return @intCast(rc),
+        .PERM => return error.PermissionDenied,
+        else => |err| return std.posix.unexpectedErrno(err),
+    }
+}
+
 pub const Agent = struct {
     allocator: mem.Allocator,
     socket_path: []const u8,
@@ -554,7 +565,7 @@ pub fn main() !void {
     if (builtin.os.tag == .linux) {
         _ = std.os.linux.setsid();
     } else if (builtin.os.tag == .macos) {
-        _ = std.os.darwin.setsid();
+        _ = try setSid();
     }
 
     const devnull = try fs.openFileAbsolute("/dev/null", .{ .mode = .read_write });

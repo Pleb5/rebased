@@ -21,20 +21,6 @@ fn deinitAll() void {
     _ = gpa.deinit();
 }
 
-const cleanup_registered = blk: {
-    if (builtin.os.tag == .linux) {
-        const atexit = struct {
-            extern "c" fn atexit(func: *const fn () callconv(.C) void) c_int;
-
-            fn cleanup() callconv(.C) void {
-                deinitAll();
-            }
-        };
-        _ = atexit.atexit(atexit.cleanup);
-    }
-    break :blk true;
-};
-
 // C ABI exports
 export fn based_open(filename: [*:0]const u8) callconv(.C) usize {
     const fname = mem.span(filename);

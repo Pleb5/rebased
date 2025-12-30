@@ -54,9 +54,9 @@ def get_active(soft=False) -> Optional[str]:
 
 def signer():
     """Custom SSH signer for git — handle -f input and optional -O output."""
-    if len(sys.argv) > 7 and Path(sys.argv[7]).exists():
-        payload_path = Path(sys.argv[7])
-        output_path = Path(sys.argv[7] + ".sig")
+    if len(sys.argv) > 7 and Path(sys.argv[-1]).exists():
+        payload_path = Path(sys.argv[-1])
+        output_path = Path(sys.argv[-1] + ".sig")
         if not payload_path or not payload_path.exists():
             print("rebased: No valid payload file specified (-f)", file=sys.stderr)
             sys.exit(1)
