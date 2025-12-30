@@ -49,7 +49,10 @@ git based gen <name> <email>     # Generate new keypair
 git based add <name> <email>     # Securely import existing nsec
 git based switch                 # List keys
 git based switch <name>          # Switch to an existing key
-git based whoami                 # Active npub w/ SSH key details
+git based whoami [--with-nsec]   # All fields, useful for backup
+git based keyname                # Print active keyname
+git based email                  # Print active email
+git based sshpub                 # Print active ssh pubkey
 git based npub                   # Print active npub
 git based nsec                   # Print active nsec (not processed by Python)
 git based npub | qrencode -t ANSI256 -o -

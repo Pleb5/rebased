@@ -284,9 +284,48 @@ def gen(name: str, email: str):
     click.echo("   git based publish         # broadcast your repo to Nostr")
 
 
+def get_my(field):
+    name = get_active()
+    if not key_exists(name):
+        click.echo(f"Error: Active key '{name}' is missing (file not found).")
+        click.echo("Run 'git based gen' or 'git based switch' to set one up.")
+        raise click.Abort()
+
+    if field == "name":
+        click.echo(name)
+        return
+
+    try:
+        with BASED(name) as ks:
+            if field == "npub":
+                value = ks.npub()
+            elif field == "email":
+                value = ks.get_email()
+            elif field == "sshpub":
+                value = ks.get_ssh_pubkey()
+            else:
+                click.echo(f"rebased: Unknown field: {field}", err=True)
+                raise click.Abort()
+            click.echo(value)
+            return
+
+    except BasedError as e:
+        click.echo(f"rebased: Failed to open key '{name}': {e}", err=True)
+        click.echo("This is usually due to an incorrect PIN.", err=True)
+    except Exception as e:
+        click.echo(f"rebased: Unexpected error loading key: {e}", err=True)
+
+    raise click.Abort()
+
+
 @main.command()
-def whoami():
-    """Show the active npub and key details."""
+@click.option(
+    "--with-nsec",
+    is_flag=True,
+    help="Include the nsec in the outpub (for backup)",
+)
+def whoami(with_nsec: Optional[bool] = False):
+    """Output key info."""
     name = get_active()
     if not key_exists(name):
         click.echo(f"Error: Active key '{name}' is missing (file not found).")
@@ -294,14 +333,65 @@ def whoami():
         raise click.Abort()
 
     try:
-        _activate_key(name)
+        with BASED(name) as ks:
+            click.echo("keyname: ", nl=False)
+            get_my("name")
+            click.echo("email: ", nl=False)
+            get_my("email")
+            click.echo("ssh pubkey: ", nl=False)
+            get_my("sshpub")
+            click.echo("npub: ", nl=False)
+            get_my("npub")
+            if with_nsec:
+                click.echo("nsec: ", nl=False)
+                ks.nsec()  # Zig outputs nsec
+            return
+
     except BasedError as e:
         click.echo(f"rebased: Failed to open key '{name}': {e}", err=True)
         click.echo("This is usually due to an incorrect PIN.", err=True)
-        return
     except Exception as e:
         click.echo(f"rebased: Unexpected error loading key: {e}", err=True)
+
+
+@main.command()
+def keyname():
+    """Output the active name."""
+    return get_my("name")
+
+
+@main.command()
+def email():
+    """Output the active email."""
+    return get_my("email")
+
+
+@main.command()
+def sshpub():
+    """Output the active ssh pubkey."""
+    return get_my("sshpub")
+
+
+@main.command()
+def npub():
+    """Output the active npub."""
+    return get_my("npub")
+
+
+@main.command()
+def nsec():
+    """Output the active nsec. (Not touched by Python.)"""
+    name = get_active()
+    if not key_exists(name):
+        click.echo(f"Error: Active key '{name}' is missing (file not found).")
+        click.echo("Run 'git based gen' or 'git based switch' to set one up.")
         return
+    try:
+        with BASED(name) as ks:
+            ks.nsec()  # Zig outputs nsec
+    except BasedError as e:
+        click.echo(f"\nExport failed: {e}")
+        raise click.Abort()
 
 
 @main.command()
@@ -379,38 +469,6 @@ def switch(name: Optional[str] = None):
     except Exception as e:
         click.echo(f"rebased: Unexpected error loading key: {e}", err=True)
         return
-
-
-@main.command()
-def npub():
-    """Output the active npub."""
-    name = get_active()
-    if not key_exists(name):
-        click.echo(f"Error: Active key '{name}' is missing (file not found).")
-        click.echo("Run 'git based gen' or 'git based switch' to set one up.")
-        return
-    try:
-        with BASED(name) as ks:
-            click.echo(ks.npub())
-    except BasedError as e:
-        click.echo(f"\nExport failed: {e}")
-        raise click.Abort()
-
-
-@main.command()
-def nsec():
-    """Output the active nsec. (Not touched by Python.)"""
-    name = get_active()
-    if not key_exists(name):
-        click.echo(f"Error: Active key '{name}' is missing (file not found).")
-        click.echo("Run 'git based gen' or 'git based switch' to set one up.")
-        return
-    try:
-        with BASED(name) as ks:
-            ks.nsec()  # Zig outputs nsec
-    except BasedError as e:
-        click.echo(f"\nExport failed: {e}")
-        raise click.Abort()
 
 
 def check_file_size(file_path: Path, max_mb: int, description: str):
