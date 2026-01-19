@@ -6,17 +6,25 @@
 
 Unify your workflow — all driven by your Nostr identity(ies).
 
-**Secure npub-based cryptographic unity**:
+**Npub-based cryptographic unity**:
 
 - Generate npub/nsec pairs (e.g. project keys) + claim your presence on Nostr
 - Sign git commits and tags with your active npub
 - SSH auth (clone, push, pull, ssh) via a drop-in ssh-agent replacement
 - Minisign-compatible build signing, verification back to your npub
-- Every key access requires an nsec encryption PIN — no exceptions
-- Keys stored encrypted on disk in `~/.based`; easy switching
-- Secrets decrypted only into mlock()’ed memory and zeroed immediately after use
-- Secure backend in Zig 0.14 with zero deps, Python cli never touches secrets
 - Full dev life-cycle cryptography powered by your nsec
+
+**Secure agent isolates your keys**:
+
+- Key access requires an nsec encryption PIN — PIN cached in agent
+- More sensitive ops re-prompt (get nsec or delete key)
+- Keys stored encrypted on disk in `~/.based`; easy switching
+- All sensitive key material and operations isolated in the agent process
+- Agent can be run split on Qubes, for further isolation
+- Secrets decrypted only into mlock()’ed memory and zeroed immediately after use
+- Sensitive user io (pin/nsec) are direct to user tty from your agent
+- Secure, carefully crafted Zig 0.14 with zero deps, std lib only
+- Tiny 1.8M binary means small attack surface
 
 **Based Release**
 
@@ -33,20 +41,18 @@ Unify your workflow — all driven by your Nostr identity(ies).
 
 **Downloads**: https://zsubmesh.net/downloads
 
-Get the minisign.pub and the wheel for your platform. Use minisign to verify.
+Convenient `install.sh` available, easy manual install recommended
 
 ``` bash
-# Installation, Setup, Env Toggle
-minisign -V -p minisign.pub -m rebased-*.whl
-pipx install ./<verified-wheel>
-eval "$(git based config-shell)" # Set up shell env
-git based config-shell >> ~/.bashrc
+# Setup, Env Toggle turns rebased on and off
+eval "$(git based config-shell)" # Set up shell env, can go in your .bashrc
 bebased                          # Start agent and wrap commands
 gowoke                           # Have your normie env back
 
 # Key management
 git based gen <name> <email>     # Generate new keypair
 git based add <name> <email>     # Securely import existing nsec
+git based del <name>             # Delete a key
 git based switch                 # List keys
 git based switch <name>          # Switch to an existing key
 git based whoami [--with-nsec]   # All fields, useful for backup
@@ -54,7 +60,7 @@ git based keyname                # Print active keyname
 git based email                  # Print active email
 git based sshpub                 # Print active ssh pubkey
 git based npub                   # Print active npub
-git based nsec                   # Print active nsec (not processed by Python)
+git based nsec                   # Print active nsec (agent -> tty)
 git based npub | qrencode -t ANSI256 -o -
 git based nsec | qrencode -t ANSI256 -o -
                                  # CAUTION: Exposes key to receiving device
@@ -159,9 +165,10 @@ heavily in hot environments, a leak could compromise:
 - Build artifact trust
 - Your primary Nostr presence
 
-The forthcoming **cold root identity model** (currently being prototyped/explored 
-in the community) allows keeping a true root nsec in cold/offline storage while 
-deriving or authorizing short-lived "epoch" or delegated keys for daily use. 
+The forthcoming **cold root identity model** (CRIM) (currently being 
+prototyped/explored in the community) allows keeping a true root nsec in 
+cold/offline storage while deriving or authorizing short-lived "epoch" or delegated 
+keys for daily use. 
 
 We plan to add CRIM compatibility as soon as support for it matures.
 
@@ -195,7 +202,6 @@ own work, but that will take a little time.
 - Audits? (WoT grounded? Multi-sig? NIP?) 
 - Beacons and canaries (not sure what I mean by beacons)
 - Yubi support (probably just integrate zsub as backend by then)
-- Rewrite the CLI in Zig and ditch Python
 
  * PRs welcome, especially around baking gittr client features into the card.
 

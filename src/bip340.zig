@@ -1,11 +1,10 @@
 const std = @import("std");
 const crypto = std.crypto;
 const mem = std.mem;
-const KeyStore = @import("keystore.zig").KeyStore;
-const error_handling = @import("error_handling.zig");
-
 const Secp256k1 = crypto.ecc.Secp256k1;
 const Scalar = Secp256k1.scalar.Scalar;
+
+const KeyStore = @import("keystore").KeyStore;
 
 pub fn taggedHash(tag: []const u8, msg: []const u8) [32]u8 {
     var tag_hash: [32]u8 = undefined;
@@ -21,7 +20,6 @@ pub fn taggedHash(tag: []const u8, msg: []const u8) [32]u8 {
 
 pub fn sign(store: *KeyStore, msg_hash: []const u8, allocator: mem.Allocator) ![]u8 {
     if (msg_hash.len != 32) {
-        error_handling.setError("Message hash must be exactly 32 bytes", .{});
         return error.InvalidMessageHash;
     }
 

@@ -10,3 +10,6 @@ __pycache__
 *.o
 dist
 broadcasts
+*#*
+zig-out
+.zig-cache

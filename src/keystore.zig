@@ -3,9 +3,11 @@ const builtin = @import("builtin");
 const crypto = std.crypto;
 const mem = std.mem;
 const fs = std.fs;
-const error_handling = @import("error_handling.zig");
-
 const Ed25519 = crypto.sign.Ed25519;
+
+const cutil = @import("cutil");
+const SecureInput = @import("secure_input").SecureInput;
+const Bech32 = @import("bech32").Bech32;
 
 // Security protections by platform:
 //
@@ -59,18 +61,9 @@ const KeyFile = struct {
 
     fn validateHeader(self: KeyFile) !void {
         if (!mem.eql(u8, &self.magic, "KEYSTORE")) {
-            error_handling.setError(
-                "Invalid keystore file - wrong magic number",
-                .{},
-            );
             return error.InvalidFile;
         }
-
         if (self.version != 1) {
-            error_handling.setError(
-                "Unsupported keystore version: {d}",
-                .{self.version},
-            );
             return error.UnsupportedVersion;
         }
     }
@@ -79,13 +72,11 @@ const KeyFile = struct {
         // Check that all the pointers we're about to read are actually valid
         // by checking if the secure_page has been properly initialized
         if (store.secure_page.len < 524) {
-            error_handling.setError("KeyStore not properly initialized for checksum", .{});
             return error.CorruptedFile;
         }
 
         const computed = computeChecksum(store);
         if (!mem.eql(u8, &self.checksum, &computed)) {
-            error_handling.setError("Checksum mismatch - file may be corrupted or from older version", .{});
             return error.CorruptedFile;
         }
     }
@@ -127,8 +118,8 @@ const KeyFile = struct {
     }
 
     fn findBackupTimestamps(allocator: mem.Allocator, filename: []const u8) ![]i64 {
-        const dir = fs.cwd();
-        var iter_dir = try dir.openDir(".", .{ .iterate = true });
+        const dir_path = getDirPath(filename);
+        var iter_dir = try fs.openDirAbsolute(dir_path, .{ .iterate = true });
         defer iter_dir.close();
 
         var timestamps = std.ArrayList(i64).init(allocator);
@@ -165,7 +156,8 @@ const KeyFile = struct {
             backup_list.deinit();
         }
 
-        var iter_dir = try openDir(filename, .{ .iterate = true });
+        const dir_path = getDirPath(filename);
+        var iter_dir = try fs.openDirAbsolute(dir_path, .{ .iterate = true });
         defer iter_dir.close();
 
         var iter = iter_dir.iterate();
@@ -220,11 +212,14 @@ const KeyFile = struct {
         const timestamps = findBackupTimestamps(allocator, filename) catch return;
         defer allocator.free(timestamps);
 
+        const dir_path = getDirPath(filename);
+        const basename = getBasename(filename);
+
         for (timestamps) |timestamp| {
             const backup_name = std.fmt.allocPrint(
                 allocator,
-                "{s}.{d}",
-                .{ filename, timestamp },
+                "{s}/{s}.{d}",
+                .{ dir_path, basename, timestamp },
             ) catch continue;
             defer allocator.free(backup_name);
             deleteFile(backup_name);
@@ -293,23 +288,19 @@ const KeyFile = struct {
         const stat = try file.stat();
         const expected_size = 8 + 4 + 32 + 364; // magic + version + checksum + data
         if (stat.size < expected_size) {
-            error_handling.setError("File too small to be valid keystore", .{});
             return error.CorruptedFile;
         }
         // Read header
         var keyfile: KeyFile = undefined;
         if (try file.readAll(&keyfile.magic) != 8) {
-            error_handling.setError("Failed to read magic", .{});
             return error.CorruptedFile;
         }
 
         if (try file.readAll(mem.asBytes(&keyfile.version)) != @sizeOf(u32)) {
-            error_handling.setError("Failed to read version", .{});
             return error.CorruptedFile;
         }
 
         if (try file.readAll(&keyfile.checksum) != 32) {
-            error_handling.setError("Failed to read checksum", .{});
             return error.CorruptedFile;
         }
         try keyfile.validateHeader();
@@ -318,7 +309,6 @@ const KeyFile = struct {
         defer @memset(&data_buf, 0);
         const bytes_read = try file.readAll(&data_buf);
         if (bytes_read != data_buf.len) {
-            error_handling.setError("File size mismatch", .{});
             return error.CorruptedFile;
         }
         // Copy into secure page
@@ -366,15 +356,33 @@ const KeyFile = struct {
                 return; // Success
             }
 
-            error_handling.setError(
-                "Failed to load keystore from main file and all backups",
-                .{},
-            );
             return err;
         };
     }
 
     fn save(store: *KeyStore, allocator: mem.Allocator, filename: []const u8) !void {
+        // Acquire exclusive lock on the main file (or create lock file if main doesn't exist)
+        const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{filename});
+        defer allocator.free(lock_path);
+
+        const lock_file = try fs.createFileAbsolute(lock_path, .{
+            .read = true,
+            .truncate = false,
+            .exclusive = false,
+        });
+        defer {
+            lock_file.close();
+            deleteFile(lock_path);
+        }
+
+        // Acquire exclusive lock
+        if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
+            try lock_file.lock(.exclusive);
+        }
+        defer if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
+            lock_file.unlock();
+        };
+
         // Check if file exists for backup
         const file_exists = blk: {
             fs.accessAbsolute(filename, .{}) catch |err| {
@@ -388,12 +396,31 @@ const KeyFile = struct {
 
         if (file_exists) {
             // Create timestamped backup
-            const timestamp = std.time.timestamp();
-            const backup_name = try std.fmt.allocPrint(
+            var timestamp = std.time.timestamp();
+            var backup_name = try std.fmt.allocPrint(
                 allocator,
                 "{s}.{d}",
                 .{ filename, timestamp },
             );
+            errdefer allocator.free(backup_name);
+
+            // If backup already exists, increment timestamp until we find an unused one
+            while (true) {
+                fs.accessAbsolute(backup_name, .{}) catch |err| {
+                    if (err == error.FileNotFound) break;
+                    allocator.free(backup_name);
+                    return err;
+                };
+
+                // File exists, try next timestamp
+                allocator.free(backup_name);
+                timestamp += 1;
+                backup_name = try std.fmt.allocPrint(
+                    allocator,
+                    "{s}.{d}",
+                    .{ filename, timestamp },
+                );
+            }
             defer allocator.free(backup_name);
 
             // Copy existing file to backup - ignore if file was deleted
@@ -409,10 +436,16 @@ const KeyFile = struct {
         try writeToFile(store, temp_filename);
 
         // Verify temp file
-        try verify(temp_filename);
+        verify(temp_filename) catch |err| {
+            deleteFile(temp_filename);
+            return err;
+        };
 
         // Atomically replace the main file
-        try fs.renameAbsolute(temp_filename, filename);
+        fs.renameAbsolute(temp_filename, filename) catch |err| {
+            deleteFile(temp_filename);
+            return err;
+        };
 
         // Clean up old backups - keep only 3 most recent
         try cleanupOldBackups(allocator, filename);
@@ -449,6 +482,56 @@ const KeyFile = struct {
             return error.CorruptedFile;
         }
     }
+
+    fn listKeys(allocator: mem.Allocator, dir_path: []const u8) ![][]const u8 {
+        var dir = try fs.cwd().openDir(dir_path, .{ .iterate = true });
+        defer dir.close();
+
+        var key_list = std.ArrayList([]const u8).init(allocator);
+        errdefer {
+            for (key_list.items) |name| allocator.free(name);
+            key_list.deinit();
+        }
+
+        var iter = dir.iterate();
+        while (try iter.next()) |entry| {
+            if (entry.kind != .file) continue;
+            if (!mem.endsWith(u8, entry.name, ".dat")) continue;
+            if (mem.indexOf(u8, entry.name, ".dat.") != null) continue;
+            if (mem.endsWith(u8, entry.name, ".tmp")) continue;
+            const name_len = entry.name.len - 4;
+            const key_name = try allocator.dupe(u8, entry.name[0..name_len]);
+            try key_list.append(key_name);
+        }
+
+        return key_list.toOwnedSlice();
+    }
+
+    fn createNewKey(
+        input: *SecureInput,
+        allocator: mem.Allocator,
+        filename: []const u8,
+    ) !*KeyStore {
+        const normalized = try normalizePath(allocator, filename);
+        defer allocator.free(normalized);
+
+        if (fs.accessAbsolute(normalized, .{})) |_| {
+            return error.KeyAlreadyExists;
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => return err,
+        }
+
+        return try KeyStore.load(input, allocator, normalized);
+    }
+
+    fn deleteKey(allocator: mem.Allocator, filename: []const u8) !void {
+        fs.accessAbsolute(filename, .{}) catch |err| {
+            if (err == error.FileNotFound) return error.KeyNotFound;
+            return err;
+        };
+        deleteWithBackups(allocator, filename);
+    }
 };
 
 pub const KeyStore = struct {
@@ -467,14 +550,15 @@ pub const KeyStore = struct {
     nonce: *[12]u8, // [480..492]
     tag: *[16]u8, // [492..508]
     email_tag: *[16]u8, // [508..524]
-    pin_input: *[256]u8, // [524..780]
+    user_input: *[256]u8, // [524..780]
     workspace: *[128]u8, // [780..908]
     dirty: bool,
+    secure_input: *SecureInput,
 
     encrypted: bool,
     ed25519_derived: bool,
 
-    pub fn init(allocator: mem.Allocator) !KeyStore {
+    pub fn init(secure_input: *SecureInput, allocator: mem.Allocator) !KeyStore {
         const secure_page = try allocator.alignedAlloc(u8, 4096, 4096);
         errdefer allocator.free(secure_page);
 
@@ -494,11 +578,12 @@ pub const KeyStore = struct {
             .nonce = @ptrCast(secure_page[480..492]),
             .tag = @ptrCast(secure_page[492..508]),
             .email_tag = @ptrCast(secure_page[508..524]),
-            .pin_input = @ptrCast(secure_page[524..780]),
+            .user_input = @ptrCast(secure_page[524..780]),
             .workspace = @ptrCast(secure_page[780..908]),
             .encrypted = false,
             .ed25519_derived = false,
             .dirty = false,
+            .secure_input = secure_input,
         };
 
         if (builtin.os.tag == .linux) {
@@ -507,63 +592,45 @@ pub const KeyStore = struct {
             if (@as(isize, @bitCast(result)) < 0) {
                 const err = @as(isize, @bitCast(result));
                 if (err != -1 and err != -12) {
-                    error_handling.setError(
-                        "Failed to mlock secure page: errno {d}",
-                        .{-err},
-                    );
                     return error.MlockFailed;
                 }
+                // mlock failed - secrets may be swapped to disk
+                const stderr = std.io.getStdErr().writer();
+                stderr.writeAll(
+                    "WARNING: Failed to mlock secure page\n",
+                ) catch {};
             }
-
             // Prevent core dumps from including this memory
             const MADV_DONTDUMP = 16;
             _ = std.os.linux.syscall3(.madvise, addr, 4096, MADV_DONTDUMP);
-
             // Prevent secrets from crossing fork boundaries
             const MADV_WIPEONFORK = 18;
             _ = std.os.linux.syscall3(.madvise, addr, 4096, MADV_WIPEONFORK);
         } else if (builtin.os.tag == .macos) {
             // macOS doesn't have MADV_DONTDUMP or MADV_WIPEONFORK equivalents
             // Instead, disable core dumps entirely for the process
-            const c = struct {
-                extern "c" fn mlock(addr: *const anyopaque, len: usize) c_int;
-                extern "c" fn madvise(addr: *const anyopaque, len: usize, advice: c_int) c_int;
-                extern "c" fn setrlimit(resource: c_int, rlim: *const rlimit) c_int;
-
-                const rlimit = extern struct {
-                    rlim_cur: u64, // soft limit
-                    rlim_max: u64, // hard limit
-                };
-
-                const RLIMIT_CORE: c_int = 4;
-                const MADV_ZERO_WIRED_PAGES: c_int = 4;
-            };
-
             const addr_ptr: *const anyopaque = @ptrCast(secure_page.ptr);
             const stderr = std.io.getStdErr().writer();
-
             // Lock memory to prevent swapping
-            if (c.mlock(addr_ptr, 4096) != 0) {
+            if (cutil.mlock(addr_ptr, 4096) != 0) {
                 stderr.writeAll(
-                    "Warning: Failed to mlock secure page\n",
+                    "WARNING: Failed to mlock secure page\n",
                 ) catch {};
             }
-
             // Disable core dumps - best effort, non-fatal if it fails
-            var no_core = c.rlimit{
+            var no_core = cutil.rlimit{
                 .rlim_cur = 0,
                 .rlim_max = 0,
             };
-            if (c.setrlimit(c.RLIMIT_CORE, &no_core) != 0) {
+            if (cutil.setrlimit(cutil.RLIMIT_CORE, &no_core) != 0) {
                 stderr.writeAll(
-                    "Warning: Failed to disable core dumps\n",
+                    "WARNING: Failed to disable core dumps\n",
                 ) catch {};
             }
-
             // Use MADV_ZERO_WIRED_PAGES to zero wired pages on dealloc
-            if (c.madvise(addr_ptr, 4096, c.MADV_ZERO_WIRED_PAGES) != 0) {
+            if (cutil.madvise(addr_ptr, 4096, cutil.MADV_ZERO_WIRED_PAGES) != 0) {
                 stderr.writeAll(
-                    "Warning: Failed to set MADV_ZERO_WIRED_PAGES\n",
+                    "WARNING: Failed to set MADV_ZERO_WIRED_PAGES\n",
                 ) catch {};
             }
         }
@@ -578,11 +645,8 @@ pub const KeyStore = struct {
             const addr: usize = @intFromPtr(self.secure_page.ptr);
             _ = std.os.linux.syscall2(.munlock, addr, 4096);
         } else if (builtin.os.tag == .macos) {
-            const c = struct {
-                extern "c" fn munlock(addr: *const anyopaque, len: usize) c_int;
-            };
             const addr_ptr: *const anyopaque = @ptrCast(self.secure_page.ptr);
-            _ = c.munlock(addr_ptr, 4096);
+            _ = cutil.munlock(addr_ptr, 4096);
         }
 
         self.allocator.free(self.secure_page);
@@ -632,7 +696,6 @@ pub const KeyStore = struct {
             self.nonce.*,
             self.pin_key.*,
         ) catch {
-            error_handling.setError("Decryption failed - wrong PIN?", .{});
             return error.DecryptionFailed;
         };
 
@@ -644,7 +707,6 @@ pub const KeyStore = struct {
             self.nonce.*,
             self.pin_key.*,
         ) catch {
-            error_handling.setError("Email decryption failed - wrong PIN?", .{});
             return error.DecryptionFailed;
         };
 
@@ -653,16 +715,13 @@ pub const KeyStore = struct {
 
     pub fn deriveEd25519(self: *KeyStore) !void {
         if (self.encrypted) {
-            @panic("Cannot derive Ed25519 from encrypted scalar");
+            return error.OperationOnEncryptedKey;
         }
         if (self.ed25519_derived) return;
 
+        // Safe to use the secp256 scalar, generateDeterministic hashes and clamps.
+        // Lack of domain separation is intentions, using npub "as" ssh key is the point.
         @memcpy(self.ed25519_seed, self.secp256k1_scalar);
-        // TODO: Don't need to clamp ourselves after all?
-        //self.ed25519_seed[0] &= 248;
-        //self.ed25519_seed[31] &= 127;
-        //self.ed25519_seed[31] |= 64;
-
         const keypair = try Ed25519.KeyPair.generateDeterministic(self.ed25519_seed.*);
         @memcpy(self.ed25519_secret, &keypair.secret_key.bytes);
         @memcpy(self.ed25519_public, &keypair.public_key.bytes);
@@ -679,10 +738,9 @@ pub const KeyStore = struct {
 
     pub fn deriveKey(pin: []const u8, salt: [32]u8, out: *[32]u8) !void {
         if (pin.len < 4) {
-            error_handling.setError("PIN must be at least 4 characters", .{});
             return error.PinTooShort;
         }
-        crypto.pwhash.argon2.kdf(
+        try crypto.pwhash.argon2.kdf(
             std.heap.page_allocator,
             out,
             pin,
@@ -693,59 +751,22 @@ pub const KeyStore = struct {
                 .p = 8,
             },
             .argon2id,
-        ) catch unreachable;
+        );
     }
 
-    pub fn readPin(self: *KeyStore, prompt: []const u8) ![]u8 {
-        @memset(self.pin_input, 0);
-
-        if (builtin.os.tag == .linux or builtin.os.tag == .macos) {
-            const tty = try fs.openFileAbsolute("/dev/tty", .{ .mode = .read_write });
-            defer tty.close();
-            const stderr = std.io.getStdErr().writer();
-            const fd = tty.handle;
-            var termios = try std.posix.tcgetattr(fd);
-            const orig_lflag = termios.lflag;
-
-            if (builtin.os.tag == .linux) {
-                const ECHO = 0o000010;
-                var lflag_int = @as(u32, @bitCast(termios.lflag));
-                lflag_int &= ~@as(u32, ECHO);
-                termios.lflag = @bitCast(lflag_int);
-                try std.posix.tcsetattr(fd, .NOW, termios);
-            } else if (builtin.os.tag == .macos) {
-                const ECHO = 0x00000008;
-                var lflag_int = @as(u64, @bitCast(termios.lflag));
-                lflag_int &= ~@as(u64, ECHO);
-                termios.lflag = @bitCast(lflag_int);
-                try std.posix.tcsetattr(fd, .NOW, termios);
-            }
-            defer {
-                termios.lflag = orig_lflag;
-                std.posix.tcsetattr(fd, .NOW, termios) catch {};
-            }
-
-            try stderr.writeAll(prompt);
-            const bytes_read = try tty.read(self.pin_input);
-            if (bytes_read >= self.pin_input.len) {
-                return error.PinTooLong;
-            }
-            try stderr.writeAll("\n");
-
-            return self.pin_input[0..bytes_read];
+    pub fn setPIN(self: *KeyStore, new_pin: []const u8) !void {
+        // Must be unlocked to change PIN
+        if (self.encrypted) {
+            return error.OperationOnEncryptedKey;
         }
 
-        // Windows/other fallback
-        const stderr = std.io.getStdErr().writer();
-        const stdin = std.io.getStdIn();
-        try stderr.writeAll("WARNING: Cannot disable echo - PIN will be visible!\n");
-        try stderr.writeAll(prompt);
-        const bytes_read = try stdin.read(self.pin_input);
-        return self.pin_input[0..bytes_read];
-    }
+        // Generate new salt
+        crypto.random.bytes(self.salt);
 
-    pub fn zeroPinInput(self: *KeyStore) void {
-        @memset(self.pin_input, 0);
+        // Derive new key
+        try deriveKey(new_pin, self.salt.*, self.pin_key);
+
+        self.dirty = true;
     }
 
     pub fn generateKey(self: *KeyStore) !void {
@@ -764,7 +785,6 @@ pub const KeyStore = struct {
 
     pub fn setEmail(self: *KeyStore, email: []const u8) !void {
         if (email.len > 256) {
-            error_handling.setError("Email too long (max 256 bytes)", .{});
             return error.EmailTooLong;
         }
 
@@ -790,38 +810,44 @@ pub const KeyStore = struct {
         defer if (was_encrypted) {
             _ = self.lock() catch {};
         };
-
         var email_len: usize = 0;
         for (self.email) |byte| {
             if (byte == 0) break;
             email_len += 1;
         }
-
         if (email_len > out.len) {
-            error_handling.setError("Output buffer too small for email", .{});
             return error.BufferTooSmall;
         }
-
         if (email_len == 0) {
             return out[0..0];
         }
-
         @memcpy(out[0..email_len], self.email[0..email_len]);
         return out[0..email_len];
     }
 
-    pub fn load(allocator: mem.Allocator, filename: []const u8) !*KeyStore {
-        var temp_store = try KeyStore.init(allocator);
+    pub fn readSecureInput(self: *KeyStore, prompt: []const u8) ![]u8 {
+        @memset(self.user_input, 0);
+        const result = try self.secure_input.getInput(prompt, self.user_input);
+        return result;
+    }
+
+    pub fn zeroSecureInput(self: *KeyStore) void {
+        @memset(self.user_input, 0);
+    }
+
+    pub fn load(secure_input: *SecureInput, allocator: mem.Allocator, filename: []const u8) !*KeyStore {
+        var temp_store = try KeyStore.init(secure_input, allocator);
         defer temp_store.deinit();
 
-        const pin_buf = try temp_store.readPin("Enter PIN: ");
-        defer temp_store.zeroPinInput();
+        const pin_buf = try temp_store.readSecureInput("Enter PIN: ");
+        defer temp_store.zeroSecureInput();
         const pin = mem.sliceTo(pin_buf, '\n');
 
-        return try loadWithPin(allocator, filename, pin);
+        return try loadWithPin(secure_input, allocator, filename, pin);
     }
 
     pub fn loadWithPin(
+        secure_input: *SecureInput,
         allocator: mem.Allocator,
         filename: []const u8,
         pin: []const u8,
@@ -829,11 +855,10 @@ pub const KeyStore = struct {
         var store_ptr = try allocator.create(KeyStore);
         errdefer allocator.destroy(store_ptr);
 
-        store_ptr.* = try KeyStore.init(allocator);
+        store_ptr.* = try KeyStore.init(secure_input, allocator);
         errdefer store_ptr.deinit();
 
         store_ptr.filename = try KeyFile.normalizePath(allocator, filename);
-        errdefer allocator.free(store_ptr.filename);
 
         const pin_trimmed = mem.sliceTo(pin, '\n');
 
@@ -853,7 +878,8 @@ pub const KeyStore = struct {
             }
             return err;
         };
-
+        try store_ptr.unlock();
+        _ = try store_ptr.lock();
         return store_ptr;
     }
 
@@ -876,6 +902,22 @@ pub const KeyStore = struct {
     pub fn deleteFiles(self: *KeyStore) void {
         if (self.filename.len == 0) return;
         KeyFile.deleteWithBackups(self.allocator, self.filename);
+    }
+
+    pub fn listKeys(allocator: mem.Allocator, dir_path: []const u8) ![][]const u8 {
+        return KeyFile.listKeys(allocator, dir_path);
+    }
+
+    pub fn createNew(
+        secure_input: *SecureInput,
+        allocator: mem.Allocator,
+        filename: []const u8,
+    ) !*KeyStore {
+        return KeyFile.createNewKey(secure_input, allocator, filename);
+    }
+
+    pub fn deleteKey(allocator: mem.Allocator, filename: []const u8) !void {
+        return KeyFile.deleteKey(allocator, filename);
     }
 
     pub fn destroy(self: *KeyStore) void {

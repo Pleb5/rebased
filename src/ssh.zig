@@ -1,9 +1,9 @@
 const std = @import("std");
 const crypto = std.crypto;
 const mem = std.mem;
-const KeyStore = @import("keystore.zig").KeyStore;
-
 const Ed25519 = crypto.sign.Ed25519;
+
+const KeyStore = @import("keystore").KeyStore;
 
 pub fn sign(store: *KeyStore, payload: []const u8, namespace: []const u8, allocator: mem.Allocator) ![]u8 {
     const was_encrypted = store.encrypted;

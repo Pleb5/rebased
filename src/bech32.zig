@@ -1,5 +1,4 @@
 const std = @import("std");
-const error_handling = @import("error_handling.zig");
 
 pub const Bech32 = struct {
     const charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -73,12 +72,10 @@ pub const Bech32 = struct {
         }
 
         const sep = sep_pos orelse {
-            error_handling.setError("Invalid bech32: no separator found", .{});
             return error.InvalidBech32;
         };
 
         if (sep < 1 or sep + 7 > input.len) {
-            error_handling.setError("Invalid bech32: invalid separator position", .{});
             return error.InvalidBech32;
         }
 
@@ -88,14 +85,12 @@ pub const Bech32 = struct {
         var data_5bit: [52 + 6]u5 = undefined;
         for (data_part, 0..) |c, idx| {
             const val = charsetDecode(c) orelse {
-                error_handling.setError("Invalid bech32: invalid character", .{});
                 return error.InvalidBech32;
             };
             data_5bit[idx] = val;
         }
 
         if (!verifyChecksum(hrp, data_5bit[0..data_part.len])) {
-            error_handling.setError("Invalid bech32: checksum failed", .{});
             return error.InvalidBech32;
         }
 
@@ -111,7 +106,6 @@ pub const Bech32 = struct {
             while (bits >= 8) {
                 bits -= 8;
                 if (out_idx >= out_data.len) {
-                    error_handling.setError("Invalid bech32: output buffer too small", .{});
                     return error.BufferTooSmall;
                 }
                 out_data[out_idx] = @intCast((acc >> @intCast(bits)) & 0xFF);
@@ -120,7 +114,6 @@ pub const Bech32 = struct {
         }
 
         if (bits >= 5 or (acc << @intCast(8 - bits)) & 0xFF != 0) {
-            error_handling.setError("Invalid bech32: non-zero padding", .{});
             return error.InvalidBech32;
         }
 
